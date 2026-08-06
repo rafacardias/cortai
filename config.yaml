@@ -1,0 +1,102 @@
+# cortai — configuracao central do pipeline
+# Todos os modulos leem daqui. Ajuste sem tocar em codigo.
+
+paths:
+  data_dir: data/jobs          # cada job vive em data/jobs/{id}/
+  db_path: data/cortai.db      # SQLite com estado dos jobs
+
+ingest:
+  # Flags anti-throttling do YouTube (ver pipeline/ingest.py)
+  max_height: 1080
+  cookies_from_browser: chrome # chrome | brave | firefox | "" (desliga)
+  sleep_requests: 1
+  sleep_interval: 5
+  max_sleep_interval: 15
+  concurrent_fragments: 4
+  scene_threshold: 0.4         # deteccao de corte de cena (reset de tracking)
+
+transcribe:
+  engine: mlx                  # mlx | faster  (mlx = Metal/ANE no M1)
+  model: mlx-community/whisper-large-v3-turbo
+  faster_model: large-v3       # usado se engine=faster ou fallback
+  language: auto               # auto = detecta idioma falado (nao forca PT)
+  word_timestamps: true
+  # Prioriza a legenda do YouTube (json3) quando disponivel -> pula o Whisper
+  # (gargalo). Cai no Whisper se nao houver legenda ou o parse ficar ruim.
+  prefer_youtube_subs: true
+  yt_subs_min_words: 5         # abaixo disso, ignora a legenda YT e usa Whisper
+  # initial_prompt por nicho melhora termos tecnicos. Escolhido por job na UI.
+  nicho_prompts:
+    default: ""
+    tatuagem: "agulha, maquina, sombreado, traco, contorno, pigmento, cicatrizacao"
+    desenho: "traco, sombra, hachura, perspectiva, esboco, nanquim"
+    podcast: ""
+
+curate:
+  mode: cli                    # cli (claude -p) | api (Haiku) | manual
+  num_cuts: 3                  # cortes sugeridos por video
+  min_clip_seconds: 15
+  max_clip_seconds: 90
+  cli_model: ""                # vazio = modelo default do claude code
+  api_model: claude-haiku-4-5-20251001
+  max_retries: 4
+  backoff_base: 2              # segundos: 2,4,8,16...
+  # Modo Roteiro: a IA remonta trechos NAO-contiguos numa narrativa nova (0-3).
+  # Aditivo aos cortes lineares. Zero montagens e resultado valido (nao e erro).
+  montage:
+    enabled: true              # UI sobrescreve por job (toggle "modo roteiro")
+    max_montages: 3            # teto de roteiros por video
+    min_score: 60             # piso de coerencia/viral; abaixo disso, descarta
+    min_total_seconds: 15      # duracao total minima da montagem
+    max_total_seconds: 90      # duracao total maxima
+    max_pieces: 8              # teto de trechos costurados por montagem
+
+captions:
+  preset: word_pop             # word_pop | clean_line (default; UI sobrescreve)
+  # Safe zone para 1080x1920 (px)
+  frame_w: 1080
+  frame_h: 1920
+  margin_v: 420                # distancia do rodape (livre da barra inferior)
+  max_width_pct: 68            # largura maxima do texto (% da largura) — margens
+                               # generosas p/ nao sobrepor icones (curtir/comentar/...)
+  side_bias_px: 40             # desloca o bloco levemente p/ a esquerda (icones a direita)
+  auto_fit: true               # encolhe a fonte por grupo para caber na safe box
+  word_pop:
+    font: Arial Black          # renderizado via Pillow (sem libass no ffmpeg)
+    fontsize: 92
+    primary_color: "&H00FFFFFF"     # branco (BGR + alpha em ASS)
+    highlight_color: "&H0000E5C8"   # lima/verde-limao
+    outline: 4
+    shadow: 3
+    uppercase: true
+    words_per_group: 3
+  clean_line:
+    font: Arial Bold
+    fontsize: 64
+    primary_color: "&H00FFFFFF"
+    outline: 3
+    shadow: 2
+    uppercase: false
+    max_chars_per_line: 42
+
+reframe:
+  target_w: 1080
+  target_h: 1920
+  smoothing_alpha: 0.10        # EMA (menor = mais suave/lento)
+  face_redetect_every: 30      # frames sem tracker antes de re-detectar
+  motion_roi_blur: 21          # kernel do blur no frame-diff
+  # Anti-tremor no modo movimento (tatuagem/desenho):
+  motion_mode: heatmap         # heatmap = foca na regiao de trabalho, nao na ponta
+  heatmap_decay: 0.93          # memoria do mapa de movimento (maior = mais estavel)
+  motion_downscale: 8          # subamostragem p/ velocidade do heatmap
+  deadzone_px: 60              # so reenquadra quando o alvo sai desta zona (trava micro-tremor)
+  follow: 0.06                 # velocidade de reenquadramento apos sair da deadzone
+
+render:
+  video_codec: h264_videotoolbox   # encode por hardware no M1
+  bitrate: "8M"
+  audio_codec: aac
+  audio_bitrate: "128k"
+  thumbnail: true
+  montage:
+    audio_crossfade_ms: 0      # 0 = corte duro (robusto). >0 suaviza a emenda de audio

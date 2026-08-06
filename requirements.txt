@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+mlx-whisper
+opencv-contrib-python
+numpy
+pyyaml
+python-multipart
+aiofiles
+Pillow
+# opcionais / fallback:
+# faster-whisper      # fallback de transcricao (se MLX falhar)
+# anthropic           # so se CURATION_MODE=api (Haiku)

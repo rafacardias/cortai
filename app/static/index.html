@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>cortai — cortes verticais locais</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    .glow { box-shadow: 0 0 0 1px rgba(190,242,100,.15), 0 8px 40px -12px rgba(190,242,100,.15); }
+    [x-cloak] { display: none !important; }
+  </style>
+</head>
+<body class="bg-neutral-950 text-neutral-100 min-h-screen">
+  <div x-data="cortai()" x-init="init()" class="max-w-5xl mx-auto px-6 py-10">
+
+    <header class="mb-10">
+      <h1 class="text-4xl font-black tracking-tight">
+        cort<span class="text-lime-400">ai</span>
+      </h1>
+      <p class="text-neutral-400 mt-1">
+        Cole um link do YouTube ou suba um vídeo — gero cortes verticais legendados,
+        ranqueados por potencial viral. 100% local.
+      </p>
+    </header>
+
+    <!-- Formulario -->
+    <section class="bg-neutral-900/60 rounded-2xl p-6 glow mb-10">
+      <div class="flex gap-2 mb-4">
+        <button @click="mode='link'" :class="mode==='link' ? 'bg-lime-400 text-neutral-950' : 'bg-neutral-800 text-neutral-300'"
+                class="px-4 py-2 rounded-lg text-sm font-semibold">Link</button>
+        <button @click="mode='upload'" :class="mode==='upload' ? 'bg-lime-400 text-neutral-950' : 'bg-neutral-800 text-neutral-300'"
+                class="px-4 py-2 rounded-lg text-sm font-semibold">Upload</button>
+      </div>
+
+      <template x-if="mode==='link'">
+        <input type="url" x-model="link" placeholder="https://youtube.com/watch?v=..."
+               class="w-full bg-neutral-800 rounded-lg px-4 py-3 outline-none focus:ring-2 ring-lime-400/50 mb-4" />
+      </template>
+      <template x-if="mode==='upload'">
+        <input type="file" accept="video/*" @change="file=$event.target.files[0]"
+               class="w-full bg-neutral-800 rounded-lg px-4 py-3 mb-4 file:mr-4 file:py-1 file:px-3 file:rounded file:border-0 file:bg-lime-400 file:text-neutral-950 file:font-semibold" />
+      </template>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+        <label class="text-sm">
+          <span class="text-neutral-400 block mb-1">Estilo de legenda</span>
+          <select x-model="preset" class="w-full bg-neutral-800 rounded-lg px-3 py-2">
+            <option value="word_pop">Palavra-a-palavra (viral)</option>
+            <option value="clean_line">Linha limpa</option>
+          </select>
+        </label>
+        <label class="text-sm">
+          <span class="text-neutral-400 block mb-1">Nicho (precisão)</span>
+          <select x-model="nicho" class="w-full bg-neutral-800 rounded-lg px-3 py-2">
+            <option value="default">Geral</option>
+            <option value="tatuagem">Tatuagem</option>
+            <option value="desenho">Desenho</option>
+            <option value="podcast">Podcast</option>
+          </select>
+        </label>
+        <label class="text-sm">
+          <span class="text-neutral-400 block mb-1">Idioma do vídeo (entrada)</span>
+          <select x-model="source_lang" class="w-full bg-neutral-800 rounded-lg px-3 py-2">
+            <option value="auto">Auto-detectar</option>
+            <option value="pt">Português</option>
+            <option value="en">Inglês</option>
+            <option value="es">Espanhol</option>
+            <option value="fr">Francês</option>
+            <option value="it">Italiano</option>
+            <option value="de">Alemão</option>
+          </select>
+        </label>
+        <label class="text-sm">
+          <span class="text-neutral-400 block mb-1">Idioma da legenda (saída)</span>
+          <select x-model="output_lang" class="w-full bg-neutral-800 rounded-lg px-3 py-2">
+            <option value="original">Original (mesmo do vídeo)</option>
+            <option value="pt">Traduzir para PT-BR</option>
+          </select>
+        </label>
+        <label class="text-sm sm:col-span-2">
+          <span class="text-neutral-400 block mb-1">Nº de cortes</span>
+          <input type="number" x-model.number="num_cuts" min="1" max="10"
+                 class="w-full bg-neutral-800 rounded-lg px-3 py-2" />
+        </label>
+        <label class="text-sm sm:col-span-2 flex items-start gap-3 bg-neutral-800/40 rounded-lg px-3 py-3 cursor-pointer">
+          <input type="checkbox" x-model="montage" class="mt-1 accent-lime-400 w-4 h-4" />
+          <span>
+            <span class="text-neutral-100 font-medium block">Modo roteiro (montagens da IA)</span>
+            <span class="text-neutral-400 text-xs">
+              Além dos cortes, a IA remonta trechos do vídeo numa narrativa nova (0–3).
+              Pode gerar zero se nada fizer sentido. +1 chamada ao Claude, +tempo.
+            </span>
+          </span>
+        </label>
+      </div>
+
+      <button @click="submit()" :disabled="busy"
+              class="bg-lime-400 text-neutral-950 font-bold px-6 py-3 rounded-lg disabled:opacity-50">
+        <span x-text="busy ? 'Enviando...' : 'Gerar cortes'"></span>
+      </button>
+    </section>
+
+    <!-- Fila de jobs -->
+    <section>
+      <h2 class="text-lg font-bold mb-4 text-neutral-300">Fila</h2>
+      <div class="space-y-4">
+        <template x-for="job in jobs" :key="job.id">
+          <div class="bg-neutral-900/60 rounded-xl p-5">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="font-semibold" x-text="job.title || job.source"></p>
+                <p class="text-sm text-neutral-400" x-text="job.progress"></p>
+              </div>
+              <span class="text-xs px-3 py-1 rounded-full"
+                    :class="statusColor(job.status)" x-text="job.status"></span>
+            </div>
+
+            <!-- Clipes prontos -->
+            <template x-if="job.clips && job.clips.length">
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-4">
+                <template x-for="clip in job.clips" :key="clip.kind + '-' + clip.index">
+                  <div class="bg-neutral-800/60 rounded-lg overflow-hidden relative">
+                    <!-- Overlay de reprocessamento (edicao em andamento) -->
+                    <div x-show="clip.rendering" x-cloak
+                         class="absolute inset-0 bg-black/70 flex flex-col items-center justify-center z-10 gap-2">
+                      <div class="w-8 h-8 border-2 border-lime-400 border-t-transparent rounded-full animate-spin"></div>
+                      <span class="text-xs text-neutral-300">reprocessando…</span>
+                    </div>
+                    <video controls preload="metadata"
+                           :src="`/api/jobs/${job.id}/clips/${clip.file.split('/').pop()}?v=${clip.ver||0}`"
+                           class="w-full aspect-[9/16] object-cover bg-black"></video>
+                    <div class="p-3">
+                      <div class="flex items-center gap-2 mb-1">
+                        <span class="text-lime-400 font-black" x-text="clip.score"></span>
+                        <span class="text-xs text-neutral-500">/100</span>
+                        <span x-show="clip.kind==='montage'"
+                              class="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full bg-fuchsia-400/20 text-fuchsia-300">
+                          Roteiro IA
+                        </span>
+                      </div>
+                      <p class="text-sm font-medium leading-tight" x-text="clip.titulo"></p>
+                      <p class="text-xs text-neutral-400 mt-1" x-text="clip.justificativa"></p>
+                      <p x-show="clip.cta" class="text-xs text-fuchsia-300/90 mt-1" x-text="'CTA: ' + clip.cta"></p>
+                      <p x-show="clip.error" x-cloak class="text-xs text-red-400 mt-1" x-text="clip.error"></p>
+
+                      <!-- Rodape: EDITAR (esquerda) + baixar (direita) -->
+                      <div class="flex items-center justify-between mt-2">
+                        <button @click="isEditing(job,clip) ? closeEdit() : openEdit(job,clip)"
+                                class="text-xs font-semibold text-neutral-200 hover:text-lime-400">
+                          ✎ editar
+                        </button>
+                        <a :href="`/api/jobs/${job.id}/clips/${clip.file.split('/').pop()}`"
+                           download class="text-xs text-lime-400 hover:underline">↓ baixar</a>
+                      </div>
+
+                      <!-- Painel de edicao -->
+                      <div x-show="isEditing(job,clip)" x-cloak
+                           class="mt-3 border-t border-neutral-700 pt-3">
+                        <div class="flex gap-2 mb-3">
+                          <button @click="editTab='legendas'"
+                                  :class="editTab==='legendas' ? 'bg-lime-400 text-neutral-950' : 'bg-neutral-700 text-neutral-300'"
+                                  class="px-2 py-1 rounded text-xs font-semibold">Legendas</button>
+                          <button @click="editTab='prompt'"
+                                  :class="editTab==='prompt' ? 'bg-lime-400 text-neutral-950' : 'bg-neutral-700 text-neutral-300'"
+                                  class="px-2 py-1 rounded text-xs font-semibold">Prompt IA</button>
+                        </div>
+
+                        <!-- Aba Legendas -->
+                        <div x-show="editTab==='legendas'" class="space-y-3">
+                          <div class="flex gap-4">
+                            <label class="text-xs text-neutral-400">
+                              Destaque
+                              <input type="color" x-model="ef.highlight_color" @input="queuePreview()"
+                                     class="block mt-1 w-10 h-8 bg-transparent rounded cursor-pointer" />
+                            </label>
+                            <label class="text-xs text-neutral-400">
+                              Texto
+                              <input type="color" x-model="ef.primary_color" @input="queuePreview()"
+                                     class="block mt-1 w-10 h-8 bg-transparent rounded cursor-pointer" />
+                            </label>
+                          </div>
+                          <label class="text-xs text-neutral-400 block">
+                            Tamanho <span x-text="`(${Math.round(ef.font_scale*100)}%)`"></span>
+                            <input type="range" min="0.6" max="1.6" step="0.05"
+                                   x-model.number="ef.font_scale" @input="queuePreview()"
+                                   class="w-full accent-lime-400" />
+                          </label>
+                          <label class="text-xs text-neutral-400 block">
+                            Posição vertical <span x-text="`(${ef.margin_v}px do rodapé)`"></span>
+                            <input type="range" min="200" max="900" step="10"
+                                   x-model.number="ef.margin_v" @input="queuePreview()"
+                                   class="w-full accent-lime-400" />
+                          </label>
+                          <div class="bg-black rounded-lg overflow-hidden w-32 mx-auto aspect-[9/16] flex items-center justify-center">
+                            <img x-show="previewUrl" :src="previewUrl" class="w-full h-full object-cover" />
+                            <span x-show="!previewUrl" class="text-[10px] text-neutral-500">gerando preview…</span>
+                          </div>
+                          <button @click="applyCaptions()" :disabled="editBusy"
+                                  class="w-full bg-lime-400 text-neutral-950 font-bold py-2 rounded text-sm disabled:opacity-50">
+                            Aplicar e re-renderizar
+                          </button>
+                        </div>
+
+                        <!-- Aba Prompt IA -->
+                        <div x-show="editTab==='prompt'" class="space-y-2">
+                          <p class="text-xs text-neutral-400">
+                            Peça uma mudança no corte (o Claude reajusta e re-renderiza):
+                          </p>
+                          <textarea x-model="ef.prompt" rows="3"
+                                    placeholder="ex.: deixa uns 5s mais curto e termina numa frase completa; tira a cena do começo…"
+                                    class="w-full bg-neutral-800 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 ring-lime-400/50"></textarea>
+                          <button @click="sendPrompt()" :disabled="editBusy || !ef.prompt.trim()"
+                                  class="w-full bg-lime-400 text-neutral-950 font-bold py-2 rounded text-sm disabled:opacity-50">
+                            Enviar ao Claude
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </template>
+
+            <template x-if="job.status==='error'">
+              <p class="text-sm text-red-400 mt-3" x-text="job.error"></p>
+            </template>
+          </div>
+        </template>
+        <p x-show="!jobs.length" class="text-neutral-500 text-sm">Nenhum job ainda.</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    function cortai() {
+      return {
+        mode: 'link', link: '', file: null,
+        preset: 'word_pop', nicho: 'default', num_cuts: 3,
+        source_lang: 'auto', output_lang: 'original', montage: true,
+        busy: false, jobs: [],
+        // Estado do editor por clipe
+        editing: null, editTab: 'legendas', editBusy: false,
+        previewUrl: null, _previewTimer: null,
+        ef: { highlight_color: '#c8e500', primary_color: '#ffffff',
+              font_scale: 1.0, margin_v: 420, prompt: '' },
+        init() { this.refresh(); setInterval(() => this.refresh(), 2500); },
+        async refresh() {
+          const list = await (await fetch('/api/jobs')).json();
+          // Enriquecer com clips.json quando done
+          for (const j of list) {
+            if (j.status === 'done') {
+              const full = await (await fetch(`/api/jobs/${j.id}`)).json();
+              j.clips = full.clips || [];
+            }
+          }
+          this.jobs = list;
+        },
+        async submit() {
+          this.busy = true;
+          try {
+            const fd = new FormData();
+            fd.append('source_type', this.mode);
+            fd.append('preset', this.preset);
+            fd.append('nicho', this.nicho);
+            fd.append('num_cuts', this.num_cuts);
+            fd.append('source_lang', this.source_lang);
+            fd.append('output_lang', this.output_lang);
+            fd.append('montage', this.montage);
+            if (this.mode === 'link') fd.append('link', this.link);
+            else if (this.file) fd.append('file', this.file);
+            const res = await fetch('/api/jobs', { method: 'POST', body: fd });
+            if (!res.ok) throw new Error((await res.json()).detail || 'erro');
+            this.link = ''; this.file = null;
+            await this.refresh();
+          } catch (e) { alert(e.message); }
+          finally { this.busy = false; }
+        },
+        statusColor(s) {
+          if (s === 'done') return 'bg-lime-400/20 text-lime-300';
+          if (s === 'error') return 'bg-red-400/20 text-red-300';
+          if (s === 'awaiting_curation') return 'bg-amber-400/20 text-amber-300';
+          return 'bg-blue-400/20 text-blue-300';
+        },
+
+        // ---- Editor por clipe -------------------------------------------
+        isEditing(job, clip) {
+          return this.editing && this.editing.jobId === job.id
+            && this.editing.kind === clip.kind && this.editing.index === clip.index;
+        },
+        openEdit(job, clip) {
+          this.editing = { jobId: job.id, kind: clip.kind, index: clip.index };
+          this.editTab = 'legendas';
+          const o = clip.caption_overrides || {};
+          this.ef = {
+            highlight_color: o.highlight_color || '#c8e500',
+            primary_color: o.primary_color || '#ffffff',
+            font_scale: o.font_scale || 1.0,
+            margin_v: o.margin_v || 420,
+            prompt: ''
+          };
+          if (this.previewUrl) { URL.revokeObjectURL(this.previewUrl); this.previewUrl = null; }
+          this.refreshPreview();
+        },
+        closeEdit() {
+          this.editing = null;
+          if (this.previewUrl) { URL.revokeObjectURL(this.previewUrl); this.previewUrl = null; }
+        },
+        overrides() {
+          return {
+            highlight_color: this.ef.highlight_color,
+            primary_color: this.ef.primary_color,
+            font_scale: this.ef.font_scale,
+            margin_v: this.ef.margin_v
+          };
+        },
+        queuePreview() {
+          clearTimeout(this._previewTimer);
+          this._previewTimer = setTimeout(() => this.refreshPreview(), 300);
+        },
+        async refreshPreview() {
+          if (!this.editing) return;
+          const e = this.editing;
+          try {
+            const res = await fetch(`/api/jobs/${e.jobId}/clips/${e.kind}/${e.index}/preview`,
+              { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(this.overrides()) });
+            if (!res.ok) return;
+            const blob = await res.blob();
+            if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+            this.previewUrl = URL.createObjectURL(blob);
+          } catch (err) { /* preview e best-effort */ }
+        },
+        async applyCaptions() {
+          if (!this.editing) return;
+          this.editBusy = true;
+          const e = this.editing;
+          try {
+            const res = await fetch(`/api/jobs/${e.jobId}/clips/${e.kind}/${e.index}/recaption`,
+              { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(this.overrides()) });
+            if (!res.ok) throw new Error((await res.json()).detail || 'erro');
+            this.closeEdit();
+            await this.refresh();
+          } catch (err) { alert(err.message); }
+          finally { this.editBusy = false; }
+        },
+        async sendPrompt() {
+          if (!this.editing || !this.ef.prompt.trim()) return;
+          this.editBusy = true;
+          const e = this.editing;
+          try {
+            const res = await fetch(`/api/jobs/${e.jobId}/clips/${e.kind}/${e.index}/revise`,
+              { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prompt: this.ef.prompt }) });
+            if (!res.ok) throw new Error((await res.json()).detail || 'erro');
+            this.closeEdit();
+            await this.refresh();
+          } catch (err) { alert(err.message); }
+          finally { this.editBusy = false; }
+        }
+      };
+    }
+  </script>
+</body>
+</html>
