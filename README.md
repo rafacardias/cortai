@@ -8,6 +8,31 @@ Motor: **ffmpeg** (corte/encode HW) · **Whisper/MLX** (transcrição) ·
 **Claude Code** como cérebro da curadoria (`claude -p`, $0 marginal) ·
 **OpenCV+Pillow** (reframe + legendas).
 
+## Por que existe
+
+Ferramentas como Opus Clip, Submagic e VDClip resolvem o mesmo problema, mas
+como SaaS pago recorrente e com o vídeo saindo da sua máquina. O cortai nasceu
+como alternativa 100% local: mesmo pipeline (transcrever → escolher os
+melhores trechos → legendar → reenquadrar → renderizar), zero custo mensal, e
+usando o Claude Code CLI (via `claude -p`, dentro da assinatura já paga) como
+o "cérebro" que decide o que é corte bom — em vez de um modelo próprio
+treinado do zero.
+
+### Destaques técnicos
+- **Curadoria por LLM com 3 modos de custo**: `cli` (usa a assinatura do Claude
+  Code, $0 marginal), `api` (Anthropic API + Haiku, previsível e sem rate
+  limit do CLI) ou `manual` (edição direta do JSON) — trade-off custo vs.
+  controle explícito, configurável por job.
+- **Fila serial com estado em SQLite**: um job por vez, resumível, sem
+  dependência de infra externa (fila, broker, banco gerenciado).
+- **Reframe adaptativo por conteúdo**: detecção de rosto (YuNet+CSRT) para
+  talking-heads, detecção de movimento para conteúdo sem rosto em foco (ex.:
+  tatuagem), ou enquadramento central como fallback — três estratégias, uma
+  decisão automática.
+- **Legendas sem libass**: o build local do ffmpeg não tem `libass`, então as
+  legendas são desenhadas frame a frame via Pillow — contorna a limitação do
+  ambiente em vez de depender de recompilar ffmpeg.
+
 ---
 
 ## Requisitos (já validados nesta máquina)
@@ -52,6 +77,26 @@ com nota, título e download.
 
 Estado dos jobs em SQLite (`data/cortai.db`); artefatos em `data/jobs/{id}/`.
 Fila serial (1 job por vez) — respeita o rate limit do cérebro.
+
+### Modo Roteiro (montagem não-linear)
+
+Além dos cortes lineares (um trecho contíguo → um clipe), o pipeline suporta
+um modo aditivo em que a IA **remonta trechos não-contíguos do mesmo vídeo
+numa narrativa nova** — por exemplo, juntar a introdução de um problema no
+minuto 2 com a resolução no minuto 18, cortando o meio que não agrega.
+
+- Ativa/desativa por job (`config.yaml: montage.enabled`, sobrescrito pela UI).
+- Até `max_montages` roteiros por vídeo, cada um com piso de coerência/potencial
+  viral (`min_score`) — abaixo disso a montagem é descartada, e "zero
+  montagens" é um resultado válido, não um erro.
+- Duração e nº de trechos costurados por montagem são limitados
+  (`min/max_total_seconds`, `max_pieces`) para manter o resultado editável.
+- Corte de áudio na emenda é duro por padrão (`audio_crossfade_ms: 0`, robusto
+  a qualquer conteúdo); crossfade é opcional para suavizar.
+
+É o mesmo LLM da curadoria linear decidindo — a diferença é que aqui ele
+recebe a transcrição inteira e tem liberdade para escolher uma ordem diferente
+da timeline original, respeitando os limites de coerência e duração.
 
 ## Configuração
 
